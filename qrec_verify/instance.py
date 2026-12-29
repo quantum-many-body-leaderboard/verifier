@@ -53,12 +53,14 @@ def per_site_divisor(inst: dict) -> float | None:
 
 
 def lattice_dims(inst: dict) -> tuple[int, int]:
-    """(lx, ly) of a square or rectangular lattice: 'square' is L x L, 'rectangular-AxB' is A x B."""
+    """(lx, ly) of a square or rectangular lattice: 'square' is L x L, 'rectangular-AxB' is A x B. A 'square'
+    instance whose n is not a square is a tilted cell (v1.14.5: tilted_square), which has no (lx, ly)."""
     lat, n = inst["lattice"], int(inst["n_sites"])
     if lat == "square":
         L = int(round(n ** 0.5))
         if L * L != n:
-            raise ValueError(f"square lattice with {n} sites")
+            raise ValueError(f"square lattice with {n} sites (not L x L; tilted cells: instance.tilted_square, "
+                             "not supported on this path)")
         return L, L
     m = re.fullmatch(r"rectangular-(\d+)x(\d+)", lat)
     if not m:
@@ -67,6 +69,43 @@ def lattice_dims(inst: dict) -> tuple[int, int]:
     if lx * ly != n:
         raise ValueError("lattice dimensions do not match n_sites")
     return lx, ly
+
+
+# (v1.14.5) Square-lattice clusters that are not L x L, keyed by (model, n_sites, boundary): the period vectors
+# (T1, T2) of the torus, as each source defines them. QMBL's instance files carry only 'square', n and 'P'; no rule
+# on n picks the cell (38 is not a sum of two squares; 50 = 7^2 + 1^2 = 5^2 + 5^2 has two square shapes).
+TILTED_SQUARE = {
+    # Roth, Chen, Sengupta & Georges, arXiv:2511.07566 v1 (quotes with sqrt and degree written out; DESIGN.md v1.14.5
+    # has them as printed): "clusters of N sites with periodic boundary conditions" (Sec. II E); the system
+    # "12 sqrt2 x 12 sqrt2, delta = 1/6" (Table IV); "On the 288 site cluster the nearest neighbors are rotated by
+    # 45 degrees relative to the 144 site cluster" (App. C, Fig. 8). The square torus of side 12 sqrt2 with edges
+    # along the diagonals, the only square shape of 288 = a^2 + b^2.
+    ("Hubbard", 288, "P"): ((12, 12), (-12, 12)),
+    # Richter & Schulenburg, Eur. Phys. J. B 73, 117 (2010) Fig. 1 (T1 = (6, 2), T2 = (-2, 6), as QMBL's rows read
+    # it); Richter, Schulenburg & Honecker, cond-mat/0412662 Table 1 prints the mirror image (2, 6), (-6, 2), which the
+    # reflection x <-> y maps onto this cell, nearest and next-nearest bonds included: the same spectrum.
+    ("Heisenberg", 40, "P"): ((6, 2), (-2, 6)),
+    ("J1J2", 40, "P"): ((6, 2), (-2, 6)),
+    # Richter, Schulenburg & Honecker, cond-mat/0412662 Table 1, row N = 38: edge vectors (1, 7), (-5, 3) (Betts).
+    ("Heisenberg", 38, "P"): ((1, 7), (-5, 3)),
+}
+
+
+def tilted_square(inst: dict) -> tuple[tuple[int, int], tuple[int, int]] | None:
+    """(T1, T2) of a 'square' instance on a tilted cell (v1.14.5; TILTED_SQUARE; sites and bonds:
+    hamiltonians.tilted_square_cell). None for the L x L square and every other lattice. A 'square' n that is not a
+    square and not in the table is refused. t-J clusters are tj.cluster's (RULES.md 2.1), not this table's."""
+    if inst.get("lattice") != "square":
+        return None
+    n = int(inst["n_sites"])
+    L = int(round(n ** 0.5))
+    if L * L == n:
+        return None
+    key = (inst["model"], n, inst.get("boundary", "P"))
+    if key not in TILTED_SQUARE:
+        raise ValueError(f"square lattice with {n} sites: no tilted cell for {key} (instance.TILTED_SQUARE lists the "
+                         "supported ones, each from its source)")
+    return TILTED_SQUARE[key]
 
 
 def triangular_dims(inst: dict) -> tuple[str, int]:
@@ -224,8 +263,14 @@ def expected_einf(inst: dict) -> float | None:
     nu, nd = hp["n_up"], hp["n_dn"]
     e = hp["U"] * nu * nd / n
     if hp["V1"] or hp["V2"]:
-        lx, ly = lattice_dims(inst)
-        nb1, nb2 = n_bonds_square(lx, ly, boundary_axes(inst))
+        cell = tilted_square(inst)
+        if cell is None:
+            lx, ly = lattice_dims(inst)
+            nb1, nb2 = n_bonds_square(lx, ly, boundary_axes(inst))
+        else:                                      # (v1.14.5) the tilted cell's own bond lists
+            from .hamiltonians import tilted_square_cell
+            cl = tilted_square_cell(*cell)
+            nb1, nb2 = len(cl["nn"]), len(cl["nnn"])
         c = (nu * (nu - 1) + nd * (nd - 1)) / (n * (n - 1)) + 2.0 * nu * nd / n ** 2
         e += (hp["V1"] * nb1 + hp["V2"] * nb2) * c
     return e

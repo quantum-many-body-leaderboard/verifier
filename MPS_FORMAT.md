@@ -24,7 +24,9 @@ reads the tensors, builds the instance's Hamiltonian itself and contracts the en
   of the lattice name, `rectangular-AxB` has lx = A). `site_order` is any permutation of 0..N-1:
   QMBL's own order (`site_order[k] = k`, y fastest, the usual cylinder order when y is the periodic
   axis), a snake, or anything else. The verifier builds the Hamiltonian in this order; long-range
-  bonds only make its MPO larger.
+  bonds only make its MPO larger. A tilted square cell (v1.14.5, e.g. `Hubbard/square_288_P_120_*` with
+  period vectors (12, 12) and (-12, 12)) numbers its sites as `qrec_verify/hamiltonians.tilted_square_cell`:
+  the integer points (x, y) of the cell, ordered by x, then y.
 - **Tensors.** Index order (left bond, physical, right bond) as a row-major (C, h5py) reader sees it;
   the first tensor has left bond 1, the last right bond 1. The state is the product
   `psi(s_0, ..., s_{N-1}) = A0[:, s_0, :] A1[:, s_1, :] ... A{N-1}[:, s_{N-1}, :]`. Neither

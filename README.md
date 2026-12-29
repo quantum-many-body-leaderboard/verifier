@@ -60,8 +60,9 @@ log psi must be one fixed function: the verifier asks it again for earlier sampl
 same value (v1.11).
 
 Conventions (`qrec_verify/hamiltonians.py`): sites are numbered `i = x * ly + y` on an `lx x ly`
-lattice. Spin models use `netket.hilbert.Spin(s=0.5, N, total_sz=0)` (entries +-1) and the
-Heisenberg operator in Pauli units without a sign rule. Hubbard models use
+lattice (v1.14.5: on a tilted square cell as `tilted_square_cell`, table below). Spin models use
+`netket.hilbert.Spin(s=0.5, N, total_sz=0)` (entries +-1) and the Heisenberg operator in Pauli units
+without a sign rule. Hubbard models use
 `netket.hilbert.SpinOrbitalFermions(N, s=0.5, n_fermions_per_spin=(n_down, n_up))`, NetKet's
 orbital order, hopping -t, and a minus sign on bonds that wrap an antiperiodic axis.
 
@@ -117,6 +118,7 @@ Every lattice state sees `x` as above: `int8` of shape `(n_conf, n_dof)`. What a
 | model | lattice / cluster | site order (index i) | `n_dof` | local values |
 |---|---|---|---|---|
 | Heisenberg, J1-J2 | square, rectangular | `x * ly + y` | N | +-1 (spin up / down) |
+| Heisenberg, J1-J2 | tilted square cells (v1.14.5: J1-J2 and Heisenberg 40, Heisenberg 38, `P`; `instance.TILTED_SQUARE`) | the cell's integer points (x, y) ordered by x, then y (`hamiltonians.tilted_square_cell`) | N | +-1 |
 | Heisenberg, J1-J2 | triangular L x L (N = L^2, `P` or `O`) | `x * L + y` at `x a1 + y a2` (NetKet's `Triangular(extent=[L, L])`) | N | +-1 |
 | Heisenberg, J1-J2 | triangular C6v (N = 3 m^2, `P`) | three sublattice sites per cell, `hamiltonians.triangular_cluster` | N | +-1 |
 | Heisenberg | `kagome-LxM` | NetKet's `Kagome(extent=[L, M])` | N | +-1 |
@@ -126,6 +128,7 @@ Every lattice state sees `x` as above: `int8` of shape `(n_conf, n_dof)`. What a
 | ShastrySutherland | square L x L, `P` or `O` | `x * L + y` | N | +-1 |
 | TFIsing | square, rectangular, chain | `x * ly + y` | N | +-1, no S^z constraint |
 | Hubbard | square, rectangular | `x * ly + y` | 2N | occupations, NetKet's orbital order |
+| Hubbard | tilted square cell (v1.14.5: 288 sites, period vectors (12, 12) and (-12, 12), `P`) | as the tilted spin cells (`hamiltonians.tilted_square_cell`) | 2N | occupations, NetKet's orbital order |
 | tJ | square (L x L, or the tilted square torus), `rectangular-WxL`, `ladder-WxL`, `honeycomb-flake24` | `qrec_verify/tj.py` | 2N | occupations as Hubbard, never two on a site |
 | Hchain, Hsheet (Gaussian basis) | open chain, square sheet | Loewdin orbitals in pyscf's AO order (below) | 2 n_orb | occupations as Hubbard |
 | Impurity | VarBench's models | per block: the impurity orbitals, then the bath orbitals (`qrec_verify/impurity.py`) | 2 n_orb | occupations as Hubbard; with spin-orbit coupling only the total N is fixed (v1.10) |
@@ -215,12 +218,14 @@ model must put it in itself (e.g. `"Cdu JW"` on the first site).
 ## Coverage
 
 By model and lattice (v1.10; `DESIGN.md` has the checks behind each):
-- Heisenberg and J1-J2: square and rectangular (periodic or open), triangular (L x L rhombus, periodic or open, and the
+- Heisenberg and J1-J2: square and rectangular (periodic or open), the tilted 40-site cell and the Heisenberg 38-site
+  cell (v1.14.5), triangular (L x L rhombus, periodic or open, and the
   3 m^2 C6v clusters), honeycomb L x M tori; Heisenberg also on kagome L x M, pyrochlore (primitive and 16-site cubic
   cells) and shuriken.
 - Shastry-Sutherland: square L x L, torus or open.
 - Transverse-field Ising: chain, square, rectangular.
-- Hubbard with t, t', U, V1, V2: square and rectangular (periodic, antiperiodic or open axes).
+- Hubbard with t, t', U, V1, V2: square and rectangular (periodic, antiperiodic or open axes), the tilted 288-site
+  torus of arXiv:2511.07566 (v1.14.5).
 - t-J (with the n n / 4 term): square (L x L and the tilted tori), rectangular, ladders (periodic or antiperiodic),
   the 24-site honeycomb flake.
 - Hydrogen chains and sheets in a Gaussian basis (STO-nG, cc-pVXZ, aug-cc-pVXZ): any state up to 128 orbitals;

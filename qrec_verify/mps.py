@@ -11,7 +11,8 @@ drawn from the MPS (perfect sampling) must give the same energy with NetKet's Ha
 check, which needs NetKet.
 
 Conventions of the MPO (MPS_FORMAT.md states them for submitters):
-- site k of the chain is lattice site order[k], i = x * ly + y;
+- site k of the chain is lattice site order[k], i = x * ly + y (v1.14.5: on a tilted square cell, the i-th point
+  of hamiltonians.tilted_square_cell);
 - spin-half: local index 0 = up (S^z = +1/2, NetKet's +1), 1 = down;
 - electron: local index n_up + 2 n_dn, i.e. [empty, up, down, up+down], with
   |up+down> = c+_up c+_dn |0>; a Fock state of the chain is
@@ -224,12 +225,20 @@ def hamiltonian_terms(inst: dict, overrides: dict | None = None) -> tuple[str, l
         h = overrides.get("h", h)
         onsite = [(i, "x", -h) for i in range(n)] if h != 0 else []
         return "spin-half", onsite, [(i, j, "zz", -1.0) for i, j, _ in nn]
-    lx, ly = I.lattice_dims(inst)
-    axes = I.boundary_axes(inst)
-    nn, nnn = square_bonds(lx, ly, axes)
+    cell = I.tilted_square(inst)
+    if cell is None:
+        lx, ly = I.lattice_dims(inst)
+        axes = I.boundary_axes(inst)
+        nn, nnn = square_bonds(lx, ly, axes)
+        n = lx * ly
+    else:                           # (v1.14.5) a tilted cell: hamiltonians.tilted_square_cell's sites and bonds
+        cl = Hm.tilted_square_cell(*cell)
+        n = len(cl["coords"])
     if model == "Hubbard":
         hp = I.hubbard_params(inst)
         hp.update(overrides)
+        if cell is not None:
+            nn, nnn = Hm.tilted_bonds(cl, hp["t2"] != 0 or hp["V2"] != 0)
         pairs = []
         for bonds, t in ((nn, hp["t1"]), (nnn, hp["t2"])):
             if t != 0:
@@ -237,7 +246,7 @@ def hamiltonian_terms(inst: dict, overrides: dict | None = None) -> tuple[str, l
         for bonds, V in ((nn, hp["V1"]), (nnn, hp["V2"])):
             if V != 0:
                 pairs += [(i, j, "nn", V) for i, j, _ in bonds]
-        onsite = [(i, "nn", hp["U"]) for i in range(lx * ly)] if hp["U"] != 0 else []
+        onsite = [(i, "nn", hp["U"]) for i in range(n)] if hp["U"] != 0 else []
         return "electron", onsite, pairs
     raise ValueError(f"model {model} has no MPS route yet")
 

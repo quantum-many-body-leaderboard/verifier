@@ -661,8 +661,14 @@ def neel_check(inst: dict) -> dict:
     system = Hm.build(inst)
     n = system.n_sites
     J2 = system.meta["J2"]
-    x = np.array([[1 - 2 * ((i // system.ly + i % system.ly + s) % 2) for i in range(n)] for s in (0, 1)],
-                 dtype=np.float64)
+    if system.meta.get("cluster", ("",))[0] == "tilted":      # (v1.14.5) the sublattice from the coordinates
+        if not system.meta["bipartite"]:
+            raise ValueError(f"tilted cell {system.meta['cluster'][1]} is not bipartite: no Neel pair")
+        x = np.array([[1 - 2 * ((cx + cy + s) % 2) for cx, cy in system.meta["coords"]] for s in (0, 1)],
+                     dtype=np.float64)
+    else:
+        x = np.array([[1 - 2 * ((i // system.ly + i % system.ly + s) % 2) for i in range(n)] for s in (0, 1)],
+                     dtype=np.float64)
     hi_vals = np.asarray(system.hilbert.local_states)
     x = np.where(x > 0, hi_vals.max(), hi_vals.min())
     xp, mels = system.hamiltonian.get_conn_padded(x)
@@ -924,12 +930,19 @@ def fermi_sea_reference(inst: dict) -> dict:
     E_kin(FS) + U N_up N_dn / N (= einf when there are no V terms). The lowest single-particle
     levels of the verifier's own hopping matrix; a degenerate open shell is listed. With V terms
     the determinant's <n_i n_j> carries exchange holes, so no closed value is given here."""
-    lx, ly = I.lattice_dims(inst)
-    axes = I.boundary_axes(inst)
-    hp = I.hubbard_params(inst)
-    n = lx * ly
+    cell = I.tilted_square(inst)
+    if cell is None:
+        lx, ly = I.lattice_dims(inst)
+        axes = I.boundary_axes(inst)
+        hp = I.hubbard_params(inst)
+        n = lx * ly
+        nn, nnn = Hm.square_bonds(lx, ly, axes)
+    else:                                   # (v1.14.5) a tilted cell's sites and bonds
+        hp = I.hubbard_params(inst)
+        cl = Hm.tilted_square_cell(*cell)
+        n = len(cl["coords"])
+        nn, nnn = Hm.tilted_bonds(cl, hp["t2"] != 0)
     h = np.zeros((n, n))
-    nn, nnn = Hm.square_bonds(lx, ly, axes)
     for bonds, t in ((nn, hp["t1"]), (nnn, hp["t2"])):
         for i, j, s in bonds:
             h[i, j] += -t * s
