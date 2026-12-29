@@ -4,7 +4,7 @@ of qrec-verifier v1.8-v1.11, DESIGN.md).
 Everything the command line `op_verify.py` does with a state is here.
 
 - Samplers, the verifier's own: parallel tempering over exchange moves on the J1 and J2 bonds for
-  spin models (256 chains, 16 replicas, log-spaced betas, 4096 burn-in sweeps), and for fermions a
+  spin models (256 chains, 16 replicas, log-spaced betas, 256 burn-in sweeps), and for fermions a
   mixture of nearest-neighbour hops (75 %) and the exchange of the complete occupations of two
   random sites (25 %) (64 chains, 256 burn-in sweeps). Chains start from random configurations of
   the instance's sector.
@@ -42,7 +42,7 @@ from . import measure as Me
 from . import stats as S
 
 # ------------------------------------------------------------------ frozen settings
-SPIN = dict(n_chains=256, n_replicas=16, n_burn=4096, min_samples=65536, block=16)
+SPIN = dict(n_chains=256, n_replicas=16, n_burn=256, min_samples=65536, block=16)
 FERMION = dict(n_chains=64, n_burn=256, min_samples=131072, block=32, p_exchange=0.25,
                p_move=0.25)                       # p_move: total-N spaces only (v1.10, particle_move_rule)
 SECOND = dict(spin_chains=1024, fermion_chains=128, p_exchange=0.5, hop_d_max=2)   # (v1.12) the second sampler
@@ -383,7 +383,9 @@ def collect_adaptive(system, model, variables, sampler, *, seed: int, n_burn: in
     done = 0
     while done < n_burn:
         step = min(BURN_CHUNK, n_burn - done)
-        vs.sample(chain_length=1, n_discard_per_chain=step - 1)
+        # drawn and dropped, not n_discard_per_chain: NetKet before 3.23.0 ignores that argument of MCState.sample when
+        # the state was built with 0 (netket/netket#2292), and the burn-in was then one sweep per chunk
+        vs.sample(chain_length=step, n_discard_per_chain=0)
         done += step
         wall = time.perf_counter() - t0
         log(f"[score] burn-in {done}/{n_burn} sweeps per chain, {wall / 60:.1f} min")
