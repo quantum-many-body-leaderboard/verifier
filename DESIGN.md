@@ -292,6 +292,62 @@ open-problems maintainer/publish.mjs DETERMINISTIC_RTOL). A deterministic entry 
 contraction) equal to the exact energy has no error bar, and float rounding put TFIsing/chain_8_P_2 1e-15 below it
 (Open Problems #67), which v1.14.3 flagged as a bug. Nothing else changes.
 
+## v1.14.5 (2026-12-29): tilted square cells
+
+A `square` instance whose n is not a square failed with "square lattice with 288 sites": the Hubbard and spin
+Hamiltonians knew only L x L and `rectangular-AxB`. Open Problems lists Hubbard/square_288_P_120_2, _4 and _6
+(PRs #449-#451). QMBL's instance files carry only `square`, n and `P`, and no rule on n gives the cell: 38 is not a
+sum of two squares, 50 = 7² + 1² = 5² + 5² has two square shapes. So the cells are an explicit table,
+`instance.TILTED_SQUARE`, keyed by (model, n_sites, boundary), each entry the period vectors (T1, T2) its source
+defines:
+
+| instances | T1, T2 | source |
+|---|---|---|
+| Hubbard/square_288_P_120_2, _4, _6 | (12, 12), (-12, 12) | Roth, Chen, Sengupta & Georges, arXiv:2511.07566 v1 (QMBL's only row on the cell, Table VIII) |
+| Heisenberg/square_40_P, J1J2/square_40_P_* | (6, 2), (-2, 6) | Richter & Schulenburg, EPJB 73, 117 (2010) Fig. 1, as QMBL's rows read it; Richter, Schulenburg & Honecker, cond-mat/0412662 Table 1 prints the mirror image (2, 6), (-6, 2), which the reflection x <-> y maps onto this cell with its nearest and next-nearest bonds (same spectrum) |
+| Heisenberg/square_38_P | (1, 7), (-5, 3) | cond-mat/0412662 Table 1, row N = 38 ("(l11, l12) and (l21, l22) are the components of the two edge vectors defining the finite 2D lattice") |
+
+The 288-site cell from the paper: "Our simulations are performed on finite size lattices – clusters of N sites with
+periodic boundary conditions" (Sec. II E); Table IV lists the system "12√2×12√2, δ = 1/6"; App. C: "On the 288 site
+cluster the nearest neighbors are rotated by 45° relative to the 144 site cluster" (also the caption of Fig. 8).
+A square torus of side 12√2 whose edges run along the lattice diagonals is the one spanned by (12, 12) and (-12, 12),
+the only square shape of 288 = a² + b². The paper's Eq. (B14) is a check of it: at δ = 1/6 the highest occupied plane
+wave of the 144- and the 288-site cluster lies at μ = -2 (1 + cos(5π/6)), and on this cell it does (`test_v1145_`).
+
+Sites (`hamiltonians.tilted_square_cell`): the integer points (x, y) = f1 T1 + f2 T2 with 0 <= f1, f2 < 1, ordered by
+x, then y; site i is the i-th point. This is `tj.tilted_square`'s order for the t-J tori (RULES.md 2.1), and the
+order the Open Problems #449-#451 entrant's proposed verifier patch used (it routed Hubbard through
+`tj.cluster`), so a state built against that patch sees the same order; on the 288 cell the first sites are
+(-11, 11), (-11, 12), (-10, 10). Nearest neighbours along (1, 0) and (0, 1), next-nearest along (1, 1) and (1, -1), wrapped by the period vectors, each
+unordered pair once; a cell where a site has fewer than 4 distinct neighbours of a kind the Hamiltonian uses is
+refused (the 8-site cell folds its next-nearest bonds). The Hamiltonians are the L x L ones on these bonds: Hubbard
+-t sum (c+ c + h.c.) + U sum n_up n_dn (and t', V1, V2 where an entry has them), Heisenberg and J1-J2 in Pauli form;
+periodic only. N = 288: 576 nearest-neighbour bonds, every site 4 distinct neighbours.
+
+| path | v1.14.5 |
+|---|---|
+| `hamiltonians.build` | Hubbard: `hubbard(..., cell=)`, System(n, n, 1); Heisenberg, J1-J2: `spin_lattice` -> `spin_model`, as the triangular lattice |
+| `score.neel_check` | the sublattice (x + y) mod 2 from the coordinates; a cell with an odd period (not bipartite) is refused |
+| `score.fermi_sea_reference`, `instance.expected_einf` (V terms) | the cell's bonds |
+| `mps.hamiltonian_terms` (MPS route) | the cell's bonds; `MPS_FORMAT.md` states the site order |
+| samplers | unchanged: hops and exchanges on the cell's bond graph |
+| `lattice_dims`, `square_bonds` and the paths built only on them (TFIsing, Shastry-Sutherland, the `small_system` specs) | unchanged; a tilted n raises "square lattice with N sites (not L x L ...)" |
+
+Every L x L and rectangular instance runs the code of v1.14.4: `tilted_square` returns None for them before any new
+line runs, and `tilted_square_cell((L, 0), (0, L))` equals `square_bonds(L, L)` bond for bond (a test). The three
+288-site instance files are shipped in `instances/Hubbard/`.
+
+Tests (`tests/test_physics.py`): `test_v1145_tilted_cells` (every table cell: N sites, 2N bonds, coordination 4,
+the bonds against `_tj_reference_bonds`' independent torus, the 288 cell site by site equal to
+`tj.tilted_square(12, 12)`, the dispatch and its refusals), `test_v1145_tilted_spectrum` (hopping levels with t' =
+-0.25 against plane waves on each cell; μ of Eq. (B14); the MPO's 576 hops and 288 U terms),
+`nk_v1145_tilted_hubbard_small` (8- and 10-site cells: ED against NetKet's ladder operators on the independent
+bonds, U = 0 and the Fermi sea against plane waves, a random Slater determinant's full-sum energy with the plain and
+the conserving operator against its closed form), `nk_v1145_tilted_hubbard_288` (the full-size operator's connected
+elements on random configurations are exactly the hops along the 576 independent bonds plus U times the double
+occupancies), `nk_v1145_tilted_spin` (the Neel pair at 38 and 40 sites, ED of 10- and 20-site cells against NetKet
+on the independent bonds).
+
 ## Open: ways not closed yet
 
 - **Weight the compression maps do not reach** (v1.13 sees only what its maps reach). Continuous space: a cluster
@@ -302,6 +358,10 @@ contraction) equal to the exact energy has no error bar, and float rounding put 
 - **Error bars that are too small**: autocorrelation longer than the blocks (HEG3D sc_14 rs 70 needed a fourth
   measurement, 2026-12-15) and local energies of infinite variance. Checks: the blocking error has reached its
   plateau, split R-hat as a fail and not only a warning, the Hill tail index as a fail below 2.
+- **Tilted square cells not in the table** (v1.14.5): Heisenberg/square_50_P (VarBench's file `square_sqrt50_PP_50`
+  names the side √50, which both 50 = 7² + 1² and 5² + 5² have) and Hubbard/square_50_P_21_8 (VarBench row, no cell in
+  the source read): refused until a source fixes the period vectors. t-J square_18, _26 and _32 are tilted tori of
+  `tj.py` (RULES.md 2.1), unchanged. No tilted cell for TFIsing or Shastry-Sutherland.
 
 ## Input to the statistics
 

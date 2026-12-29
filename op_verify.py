@@ -65,7 +65,7 @@ from qrec_verify import score as SC            # noqa: E402
 from qrec_verify import external as EX         # noqa: E402
 from qrec_verify import continuum as CT       # noqa: E402
 
-VERSION = "op-verify 1 (qrec_verify v1.14.4)"
+VERSION = "op-verify 1 (qrec_verify v1.14.5)"
 EXACT_RTOL = 1e-9   # (v1.14.4) relative float tolerance of the below-exact check, as publish.mjs DETERMINISTIC_RTOL
 AGREE_SIGMAS = 2.5
 RECORD_SIGMAS = 2.0

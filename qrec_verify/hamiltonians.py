@@ -11,6 +11,11 @@ Conventions (QMBL / VarBench; checked by tests/test_physics.py against QMBL's ex
   t2 = -0.25 enters as -t2 here) is still to be confirmed against VarBench.
 - Site index i = x * ly + y, NetKet's Grid order (asserted in the tests), so states trained on
   NetKet's Grid/Square graphs see the same order. Fermion orbitals use NetKet's own operators.
+- Tilted square cells (v1.14.5): a 'square' instance whose n is not a square is the torus with the period vectors
+  of instance.TILTED_SQUARE (Hubbard/square_288: (12, 12), (-12, 12), arXiv:2511.07566; Heisenberg and J1-J2
+  square_40, Heisenberg square_38). Sites are the integer points of the cell ordered by x, then y
+  (tilted_square_cell; tj.tilted_square's order), the same Hubbard and Heisenberg forms on its nearest and
+  next-nearest bonds, periodic only.
 - Anderson impurity models (v1.9): qrec_verify/impurity.py (VarBench's parameter files, forkTPS's Kanamori form).
 - Hydrogen chains and sheets in a Gaussian basis (v1.9): qrec_verify/chem.py (the Hamiltonian from pyscf's
   integrals in Loewdin-orthogonalised atomic orbitals, NetKet's SpinOrbitalFermions order).
@@ -88,6 +93,68 @@ def square_bonds(lx: int, ly: int, axes: tuple[str, str] = ("P", "P")):
                         seen2.add(frozenset(b[:2]))
                         nnn.append(b)
     return nn, nnn
+
+
+SQ_NN = ((1, 0), (0, 1))
+SQ_NNN = ((1, 1), (1, -1))
+
+
+def tilted_square_cell(T1, T2) -> dict:
+    """Sites and bonds of the square lattice on the torus with integer period vectors T1, T2 (v1.14.5; the cells of
+    instance.TILTED_SQUARE), N = det(T1, T2) > 0 sites, periodic.
+
+    Sites: the integer points (x, y) = f1 T1 + f2 T2 with 0 <= f1, f2 < 1, ordered by x, then y; site i is the i-th
+    point (tj.tilted_square's order for T2 = (-b, a), so t-J and Hubbard states on one cell share it). Bonds: nearest
+    neighbours along SQ_NN, next-nearest along SQ_NNN, wrapped by the period vectors, as (i, j, +1), each unordered
+    pair once, in site order and then in vector order. full_nn / full_nnn: every site has 4 distinct neighbours of
+    that kind, none of them itself (a smaller cell folds bonds; callers refuse it where they use them).
+    bipartite: x + y is even along both periods, so (x + y) mod 2 is a sublattice of the torus."""
+    (ax, ay), (bx, by) = (int(v) for v in T1), (int(v) for v in T2)
+    det = ax * by - ay * bx
+    if det <= 0:
+        raise ValueError(f"period vectors {T1}, {T2}: det {det}, need det > 0")
+
+    def frac(x, y):                     # det times the coordinates in (T1, T2)
+        return x * by - y * bx, -x * ay + y * ax
+
+    xs, ys = (0, ax, bx, ax + bx), (0, ay, by, ay + by)
+    coords = sorted((x, y) for x in range(min(xs), max(xs) + 1) for y in range(min(ys), max(ys) + 1)
+                    if all(0 <= f < det for f in frac(x, y)))
+    if len(coords) != det:
+        raise RuntimeError(f"cell {T1}, {T2}: {len(coords)} points, expected {det}")
+    index = {c: i for i, c in enumerate(coords)}
+
+    def find(x, y):
+        f1, f2 = frac(x, y)
+        m, k = f1 // det, f2 // det
+        return index[(x - m * ax - k * bx, y - m * ay - k * by)]
+
+    def bonds(vectors):
+        out, seen, full = [], set(), True
+        for i, (x, y) in enumerate(coords):
+            nb = {find(x + s * dx, y + s * dy) for dx, dy in vectors for s in (1, -1)}
+            full = full and len(nb) == 2 * len(vectors) and i not in nb
+            for dx, dy in vectors:
+                j = find(x + dx, y + dy)
+                if j == i or frozenset((i, j)) in seen:
+                    continue
+                seen.add(frozenset((i, j)))
+                out.append((i, j, 1))
+        return out, full
+
+    nn, full_nn = bonds(SQ_NN)
+    nnn, full_nnn = bonds(SQ_NNN)
+    return {"periods": ((ax, ay), (bx, by)), "coords": coords, "nn": nn, "nnn": nnn, "full_nn": full_nn,
+            "full_nnn": full_nnn, "bipartite": (ax + ay) % 2 == 0 and (bx + by) % 2 == 0}
+
+
+def tilted_bonds(cell: dict, nnn: bool) -> tuple[list, list]:
+    """(v1.14.5) The nearest and next-nearest bonds of a tilted_square_cell, refused when a kind the Hamiltonian
+    uses (nnn: next-nearest too) is folded by a cell too small for it."""
+    if not cell["full_nn"] or (nnn and not cell["full_nnn"]):
+        raise ValueError(f"tilted cell {cell['periods']}: a site has fewer than 4 distinct "
+                         f"{'next-nearest' if cell['full_nn'] else 'nearest'} neighbours (cell too small)")
+    return cell["nn"], cell["nnn"]
 
 
 TRI_NN = ((1, 0), (0, 1), (-1, 1))            # a1, a2, a2 - a1
@@ -273,7 +340,7 @@ def spin_lattice(inst: dict, overrides: dict | None = None) -> dict:
     """The bonds and couplings of a Heisenberg-type instance (v1.9), without NetKet: n, the J1 bonds `nn`, the J2
     bonds `nnn` (each (i, j, sign), sign +1), J1, J2 and the cluster description. One source for the sampled
     Hamiltonian (build) and the MPO (mps.hamiltonian_terms). Square and rectangular lattices: square_bonds as in
-    v1-v1.8."""
+    v1-v1.8; tilted square cells (v1.14.5): tilted_square_cell."""
     from . import instance as I
     overrides = overrides or {}
     model = inst["model"]
@@ -307,6 +374,15 @@ def spin_lattice(inst: dict, overrides: dict | None = None) -> dict:
                 "meta": {"lattice": kind, "cluster": (kind, ext), "boundary": "P", "coords": cl["coords"],
                          "n_basis": cl["n_basis"]},
                 "dims": (ext[0], n // ext[0])}
+    cell = I.tilted_square(inst)
+    if cell is not None:                # (v1.14.5) a tilted cell, sites in tilted_square_cell's order
+        cl = tilted_square_cell(*cell)
+        nn, nnn = tilted_bonds(cl, J2 != 0)
+        n = len(cl["coords"])
+        return {"n": n, "nn": nn, "nnn": nnn, "J1": 1.0, "J2": J2,
+                "meta": {"lattice": "square", "cluster": ("tilted", cl["periods"]), "boundary": "P",
+                         "coords": cl["coords"], "bipartite": cl["bipartite"]},
+                "dims": (n, 1)}
     if lat != "square" and not lat.startswith("rectangular"):
         raise ValueError(f"lattice {lat} is not supported for {model}")
     lx, ly = I.lattice_dims(inst)
@@ -377,12 +453,14 @@ def orbital_table(hi, n_sites: int) -> dict:
 
 
 def hubbard(lx: int, ly: int, n_up: int, n_dn: int, U: float, t1: float = 1.0, t2: float = 0.0,
-            axes=("P", "P"), V1: float = 0.0, V2: float = 0.0, jax_operator: bool = True):
+            axes=("P", "P"), V1: float = 0.0, V2: float = 0.0, jax_operator: bool = True, cell: dict | None = None):
+    """cell (v1.14.5): a tilted_square_cell, whose sites and bonds replace the lx x ly lattice (lx, ly and axes are
+    then not used)."""
     import netket as nk
-    n = lx * ly
+    n = lx * ly if cell is None else len(cell["coords"])
     hi = nk.hilbert.SpinOrbitalFermions(n_orbitals=n, s=0.5, n_fermions_per_spin=(n_dn, n_up))
     orb = orbital_table(hi, n)
-    nn, nnn = square_bonds(lx, ly, axes)
+    nn, nnn = square_bonds(lx, ly, axes) if cell is None else tilted_bonds(cell, t2 != 0 or V2 != 0)
     terms, weights = [], []
     for bonds, t in ((nn, t1), (nnn, t2)):
         if t == 0:
@@ -485,11 +563,23 @@ def build(inst: dict, **overrides) -> System:
                 "bonds": (nn, [])}
         return System(inst["instance_id"], hi, H, g, lx * ly, lx, ly, meta)
     if model == "ShastrySutherland" or (model in ("J1J2", "Heisenberg") and
-                                        (inst["lattice"] == "triangular" or I.is_frustrated(inst))):
+                                        (inst["lattice"] == "triangular" or I.is_frustrated(inst)
+                                         or I.tilted_square(inst) is not None)):      # (v1.14.5) tilted cells
         sl = spin_lattice(inst, overrides)
         hi, H, g = spin_model(sl["n"], sl["nn"], sl["nnn"], sl["J2"], sl["J1"])
         meta = dict(sl["meta"], J1=sl["J1"], J2=sl["J2"], units="Pauli total", bonds=(sl["nn"], sl["nnn"]))
         return System(inst["instance_id"], hi, H, g, sl["n"], *sl["dims"], meta)
+    cell = I.tilted_square(inst) if model == "Hubbard" else None
+    if cell is not None:                # (v1.14.5) a tilted cell, sites in tilted_square_cell's order
+        cl = tilted_square_cell(*cell)
+        hp = I.hubbard_params(inst)
+        hp.update(overrides)
+        hi, H, g = hubbard(0, 0, hp["n_up"], hp["n_dn"], hp["U"], hp["t1"], hp["t2"], ("P", "P"), hp["V1"], hp["V2"],
+                           cell=cl)
+        n = len(cl["coords"])
+        meta = dict(hp, axes=("P", "P"), units="total", lattice="square", cluster=("tilted", cl["periods"]),
+                    boundary="P", coords=cl["coords"], bipartite=cl["bipartite"], bonds=(cl["nn"], cl["nnn"]))
+        return System(inst["instance_id"], hi, H, g, n, n, 1, meta)
     lx, ly = I.lattice_dims(inst)
     axes = I.boundary_axes(inst)
     if model in ("J1J2", "Heisenberg"):

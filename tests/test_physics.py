@@ -395,6 +395,119 @@ def test_tj_clusters():
     assert {frozenset(perm[i] for i in bd) for bd in bonds} == {frozenset(bd[:2]) for bd in cl["nn"]}
 
 
+# ------------------------------------------------------------------ v1.14.5: tilted square cells
+
+def _tilted_reference(T1, T2):
+    """A tilted cell and _tj_reference_bonds' independent torus on the same period vectors, keyed to the cell's site
+    indices through the positions: (cell, nearest-neighbour bond set, next-nearest bond set of the reference)."""
+    from qrec_verify.hamiltonians import tilted_square_cell
+    cl = tilted_square_cell(T1, T2)
+    pts, bonds, red = _tj_reference_bonds("tilted", list(T1), list(T2))
+    mine = {red(x, y): i for i, (x, y) in enumerate(cl["coords"])}
+    perm = [mine[red(*q)] for q in pts]
+    assert sorted(perm) == list(range(len(pts)))
+    nnn = {frozenset((mine[red(x, y)], mine[red(x + 1, y + s)])) for x, y in pts for s in (1, -1)}
+    return cl, {frozenset(perm[i] for i in bd) for bd in bonds}, nnn
+
+
+def _kspace_levels(T1, T2, t1=1.0, t2=0.0):
+    """Single-particle levels from plane waves, independent of any bond list: eps(k) = -2 t1 (cos kx + cos ky)
+    - 4 t2 cos kx cos ky over the N momenta of the torus (k . T1 and k . T2 in 2 pi Z), sorted."""
+    (ax, ay), (bx, by) = T1, T2
+    det = ax * by - ay * bx
+    N = abs(det)
+    mn = np.array([(m, n) for m in range(N) for n in range(N)], dtype=np.int64)
+    f = (mn @ np.array([[by, -bx], [-ay, ax]], dtype=np.int64)) % N      # det k / 2 pi (k solves (T1; T2) k = 2 pi mn)
+    k = 2 * np.pi * np.unique(f, axis=0) / det
+    assert len(k) == N, (T1, T2, len(k))
+    cx, cy = np.cos(k[:, 0]), np.cos(k[:, 1])
+    return np.sort(-2 * t1 * (cx + cy) - 4 * t2 * cx * cy)
+
+
+def _hopping_levels(cl, t1=1.0, t2=0.0):
+    n = len(cl["coords"])
+    h = np.zeros((n, n))
+    for bonds, t in ((cl["nn"], t1), (cl["nnn"], t2)):
+        for i, j, s in bonds:
+            h[i, j] += -t * s
+            h[j, i] += -t * s
+    return np.sort(np.linalg.eigvalsh(h))
+
+
+def test_v1145_tilted_cells():
+    """v1.14.5: every cell of instance.TILTED_SQUARE: N = det sites, 2N nearest-neighbour bonds, 4 distinct neighbours
+    per site (2N next-nearest bonds where a model of the table uses them), bipartite; its nearest-neighbour bonds
+    against _tj_reference_bonds' independent torus; the 288-site cell site by site and bond by bond equal to
+    tj.tilted_square(12, 12) (the t-J order, and the order of the Open Problems #449-#451 entries' patch); the
+    L x L cell equal to square_bonds; the dispatch of the instances."""
+    from qrec_verify import tj
+    from qrec_verify.hamiltonians import tilted_square_cell
+    for (model, n, b), (T1, T2) in I.TILTED_SQUARE.items():
+        cl, ref, ref2 = _tilted_reference(T1, T2)
+        assert len(cl["coords"]) == n and len(cl["nn"]) == 2 * n and cl["full_nn"] and cl["bipartite"], (model, n)
+        if cl["full_nnn"]:
+            assert ref2 == {frozenset(bd[:2]) for bd in cl["nnn"]} and len(cl["nnn"]) == 2 * n, (model, n)
+        deg = np.bincount(np.array([bd[:2] for bd in cl["nn"]]).ravel(), minlength=n)
+        assert np.all(deg == 4), (model, n, sorted(set(deg.tolist())))
+        assert len({frozenset(bd[:2]) for bd in cl["nn"]}) == 2 * n and all(i != j for i, j, _ in cl["nn"])
+        assert ref == {frozenset(bd[:2]) for bd in cl["nn"]}, (model, n)
+        if model in ("J1J2", "Hubbard"):
+            assert cl["full_nnn"] and len(cl["nnn"]) == 2 * n, (model, n)
+    cl = tilted_square_cell((12, 12), (-12, 12))
+    t = tj.tilted_square(12, 12)
+    assert t["pos"] == [(float(x), float(y)) for x, y in cl["coords"]] and t["nn"] == cl["nn"] and t["nnn"] == cl["nnn"]
+    assert cl["coords"][:3] == [(-11, 11), (-11, 12), (-10, 10)] and len(cl["nn"]) == 576, cl["coords"][:3]
+    for L in (4, 6):
+        c = tilted_square_cell((L, 0), (0, L))
+        assert (c["nn"], c["nnn"]) == square_bonds(L, L), L
+    for u in (2, 4, 6):
+        inst = I.load(f"Hubbard/square_288_P_120_{u}")
+        assert I.tilted_square(inst) == ((12, 12), (-12, 12)) and I.expected_dof(inst) == 240
+        assert I.expected_einf(inst) == u * 120 * 120 / 288
+    assert I.tilted_square(I.load("Hubbard/square_16_P_4_8")) is None and I.lattice_dims(I.load("Hubbard/square_16_P_4_8")) == (4, 4)
+    for bad in ({"model": "Hubbard", "lattice": "square", "n_sites": 50, "boundary": "P"},
+                {"model": "Heisenberg", "lattice": "square", "n_sites": 50, "boundary": "P"},
+                {"model": "Hubbard", "lattice": "square", "n_sites": 288, "boundary": "O"}):
+        try:
+            I.tilted_square(bad)
+            raise AssertionError(f"{bad} accepted")
+        except ValueError as e:
+            assert "no tilted cell" in str(e), e
+    try:
+        I.lattice_dims(I.load("Hubbard/square_288_P_120_4"))
+        raise AssertionError("lattice_dims accepted a tilted cell")
+    except ValueError:
+        pass
+    small = tilted_square_cell((2, 2), (-2, 2))          # 8 sites: next-nearest bonds fold, nearest do not
+    assert small["full_nn"] and not small["full_nnn"]
+    print(f"  {len(I.TILTED_SQUARE)} tilted cells: 2N bonds, coordination 4, = independent torus; 288 = "
+          f"tj.tilted_square(12, 12), first sites {cl['coords'][:3]}")
+
+
+def test_v1145_tilted_spectrum():
+    """v1.14.5: the hopping matrix of each tilted cell, nearest and next-nearest bonds (t' = -0.25), has the plane-wave
+    levels of its torus (_kspace_levels, no bond list); the Hubbard MPO terms of the 288 cell are its 576 bonds and
+    288 sites. The paper's own check of the 288 cell (arXiv:2511.07566 Eq. (B14)): at Nf = 120 (delta = 1/6) the
+    highest occupied plane wave of both the 12 x 12 and the 288-site cluster lies at -2 (1 + cos(5 pi / 6))."""
+    from qrec_verify import mps as MPS
+    from qrec_verify.hamiltonians import tilted_square_cell
+    for (model, n, b), (T1, T2) in I.TILTED_SQUARE.items():
+        cl = tilted_square_cell(T1, T2)
+        t2 = -0.25 if cl["full_nnn"] else 0.0
+        d = np.max(np.abs(_hopping_levels(cl, 1.0, t2) - _kspace_levels(T1, T2, 1.0, t2)))
+        assert d < 1e-9, (model, n, d)
+    mu = -2 * (1 + math.cos(5 * math.pi / 6))
+    ev288 = _kspace_levels((12, 12), (-12, 12))
+    ev144 = _kspace_levels((12, 0), (0, 12))
+    assert abs(ev288[119] - mu) < 1e-12 and abs(ev144[59] - mu) < 1e-12, (ev288[118:122], ev144[58:62], mu)
+    basis, onsite, pairs = MPS.hamiltonian_terms(I.load("Hubbard/square_288_P_120_4"))
+    assert basis == "electron" and len(onsite) == 288 and len(pairs) == 576
+    assert {frozenset(p[:2]) for p in pairs} == {frozenset(bd[:2]) for bd in tilted_square_cell((12, 12), (-12, 12))["nn"]}
+    assert all(p[2] == "hop" and p[3] == -1.0 for p in pairs) and all(o[2] == 4.0 for o in onsite)
+    print(f"  hopping levels = plane waves on {len(I.TILTED_SQUARE)} cells; mu(Nf = 120, 288) = {ev288[119]:.6f} = "
+          f"mu(Nf = 60, 144) = {ev144[59]:.6f} = -2 (1 + cos 5pi/6); MPO terms 576 hops + 288 U")
+
+
 def _dense_fermion(n_modes, terms, weights):
     """Dense matrix of sum_k w_k (product of the ladder operators of term k) on all 2^n_modes Fock states, with the
     sign (-1)^(occupied modes below) of an operator on a mode: an independent evaluation of FermionOperator2nd terms."""
@@ -1292,6 +1405,149 @@ def nk_conserving_operator_matches():
     assert d < 1e-10, d
 
 
+def _ref_hubbard(hi, n, bonds, U, t=1.0):
+    """The Hubbard Hamiltonian from NetKet's own ladder operators on an explicit bond set (no verifier code)."""
+    from netket.operator.fermion import create, destroy, number
+    H = None
+    for i, j in (tuple(bd) for bd in bonds):
+        for s in (1, -1):
+            h = -t * (create(hi, i, s) @ destroy(hi, j, s) + create(hi, j, s) @ destroy(hi, i, s))
+            H = h if H is None else H + h
+    for i in range(n):
+        H = H + U * (number(hi, i, 1) @ number(hi, i, -1))
+    return H
+
+
+def _conn_energy(H, hi, xs, psi):
+    """<psi|H|psi> / <psi|psi> over all states xs of the sector from H's connected elements (any operator)."""
+    xp, mels = map(np.asarray, H.get_conn_padded(xs))
+    xp = np.where((mels == 0)[..., None], xs[:, None, :], xp)         # padding rows: any state of the sector
+    idx =np.asarray(hi.states_to_numbers(xp.reshape(-1, xp.shape[-1]))).reshape(mels.shape)
+    return float(np.real(np.sum(psi * np.sum(mels * psi[idx], axis=1))) / np.vdot(psi, psi).real)
+
+
+def nk_v1145_tilted_hubbard_small():
+    """v1.14.5, two small tilted cells, (2, 2) (8 sites) and (3, 1) (10 sites), 3 + 3 electrons, the cell entered in
+    TILTED_SQUARE for the test so that build() and fermi_sea_reference() take their tilted path: ED of the verifier's
+    operator at U = 8 against NetKet's ladder operators on _tj_reference_bonds' independent bonds (1e-10); the U = 0
+    ground state and fermi_sea_reference against the plane-wave levels; the energy of a random real Slater determinant
+    (one per spin) two ways: the full sum over the sector with the verifier's plain and conserving operators, and the
+    closed form -t sum_bonds,s 2 rho_s(i, j) + U sum_i rho_up(i, i) rho_dn(i, i) on the reference bonds."""
+    from qrec_verify import hamiltonians as Hm, score as SC
+    rng = np.random.default_rng(7)
+    for T1, T2 in (((2, 2), (-2, 2)), ((3, 1), (-1, 3))):
+        cl, ref, _ = _tilted_reference(T1, T2)
+        n, nu, nd, U = len(cl["coords"]), 3, 3, 8.0
+        inst = {"instance_id": f"test/tilted-{n}", "model": "Hubbard", "lattice": "square", "n_sites": n,
+                "boundary": "P", "params": {"Nf": nu, "U": U}, "rows": []}
+        I.TILTED_SQUARE[("Hubbard", n, "P")] = (T1, T2)
+        try:
+            sysm = Hm.build(inst)
+            fs = SC.fermi_sea_reference(inst)
+        finally:
+            del I.TILTED_SQUARE[("Hubbard", n, "P")]
+        hi = sysm.hilbert
+        assert sysm.n_sites == n and sysm.meta["cluster"] == ("tilted", (T1, T2))
+        _, Hp, _ = Hm.hubbard(0, 0, nu, nd, U, jax_operator=False, cell=cl)
+        e_mine, e_ref = ground_energy(Hp), ground_energy(_ref_hubbard(hi, n, ref, U))
+        assert abs(e_mine - e_ref) < 1e-10 * abs(e_ref), (n, e_mine, e_ref)
+        ev = _kspace_levels(T1, T2)
+        k0 = float(ev[:nu].sum() + ev[:nd].sum())
+        _, H0, _ = Hm.hubbard(0, 0, nu, nd, 0.0, jax_operator=False, cell=cl)
+        e0 = ground_energy(H0)
+        assert abs(e0 - k0) < 1e-10, (n, e0, k0)
+        assert abs(fs["E_kin_FS"] - k0) < 1e-10 and abs(fs["expected_total"] - (k0 + U * nu * nd / n)) < 1e-10, fs
+        tab = Hm.orbital_table(hi, n)
+        phi = {0.5: np.linalg.qr(rng.normal(size=(n, nu)))[0], -0.5: np.linalg.qr(rng.normal(size=(n, nd)))[0]}
+        M = np.zeros((2 * n, nu + nd))
+        for i in range(n):
+            M[tab[(i, 0.5)], :nu] = phi[0.5][i]
+            M[tab[(i, -0.5)], nu:] = phi[-0.5][i]
+        xs = np.asarray(hi.all_states())
+        psi = np.array([np.linalg.det(M[np.flatnonzero(x)]) for x in xs])
+        rho = {s: phi[s] @ phi[s].T for s in phi}
+        e_cf = sum(-2.0 * (rho[0.5][i, j] + rho[-0.5][i, j]) for i, j in (tuple(bd) for bd in ref)) \
+            + U * float(np.sum(np.diag(rho[0.5]) * np.diag(rho[-0.5])))
+        e_plain, e_cons = _conn_energy(Hp, hi, xs, psi), _conn_energy(sysm.hamiltonian, hi, xs, psi)
+        assert abs(e_plain - e_cf) < 1e-10 and abs(e_cons - e_cf) < 1e-10, (n, e_plain, e_cons, e_cf)
+        print(f"  tilted {T1}, {T2} ({n} sites, 3 + 3): ED U=8 {e_mine:.12f} = reference {e_ref:.12f}; U=0 {e0:.12f} = "
+              f"plane waves; Slater <H> {e_plain:.12f} (plain) {e_cons:.12f} (conserving) = closed form {e_cf:.12f}")
+
+
+def nk_v1145_tilted_hubbard_288():
+    """v1.14.5, Hubbard/square_288_P_120_4 at full size: the conserving operator's connected elements on 8 random
+    configurations of the sector are exactly the hops of one electron along the 576 bonds of the independent torus
+    (|element| = t = 1) plus the diagonal U x (doubly occupied sites); fermi_sea_reference against the plane waves;
+    both samplers build on the cell's graph."""
+    import jax
+    from qrec_verify import hamiltonians as Hm, score as SC
+    inst = I.load("Hubbard/square_288_P_120_4")
+    sysm = Hm.build(inst)
+    cl, ref, _ = _tilted_reference((12, 12), (-12, 12))
+    assert sysm.n_sites == 288 and len(ref) == 576 and sysm.graph.n_edges == 576
+    tab = Hm.orbital_table(sysm.hilbert, 288)
+    x = np.asarray(sysm.hilbert.random_state(jax.random.key(3), 8))
+    xp, mels = map(np.asarray, sysm.hamiltonian.get_conn_padded(x))
+    for k in range(len(x)):
+        got = {}
+        for xx, m in zip(xp[k], mels[k]):
+            if abs(m) > 1e-14:
+                key = tuple(xx.astype(int))
+                got[key] = got.get(key, 0.0) + m
+        xk = x[k].astype(int)
+        doubles = sum(int(xk[tab[(i, 0.5)]] and xk[tab[(i, -0.5)]]) for i in range(288))
+        diag = got.pop(tuple(xk), 0.0)
+        assert abs(diag - 4.0 * doubles) < 1e-12, (k, diag, doubles)
+        want = set()
+        for i, j in (tuple(bd) for bd in ref):
+            for s in (0.5, -0.5):
+                a, b = tab[(i, s)], tab[(j, s)]
+                if xk[a] != xk[b]:
+                    y = xk.copy()
+                    y[a], y[b] = y[b], y[a]
+                    want.add(tuple(y))
+        assert set(got) == want and all(abs(abs(v) - 1.0) < 1e-12 for v in got.values()), (k, len(got), len(want))
+    ev = _kspace_levels((12, 12), (-12, 12))
+    k0 = float(2 * ev[:120].sum())
+    fs = SC.fermi_sea_reference(inst)
+    assert abs(fs["E_kin_FS"] - k0) < 1e-9 and abs(fs["expected_total"] - (k0 + 200.0)) < 1e-9, fs
+    SC.default_sampler(sysm, inst)
+    SC.second_sampler(sysm, inst)
+    print(f"  Hubbard 288 tilted: connected elements = hops on the 576 reference bonds + U x doubles on 8 configs "
+          f"({len(want)} hops in the last); Fermi sea {fs['expected_total']:.10f} = plane waves + 200")
+
+
+def nk_v1145_tilted_spin():
+    """v1.14.5, the tilted spin cells: the Neel pair at full size (Heisenberg 38 and 40, J1-J2 40 at J2 = 0.5) gives
+    2 N (J2 - 1) through build() and the cell's bonds; the MPO terms count 2 N (and 2 N J2) bonds; ED of the verifier's
+    spin_model on the (3, 1) and (4, 2) cells (10 and 20 sites, J2 = 0 and 0.5) against NetKet's Heisenberg on the
+    independent torus' bonds."""
+    import netket as nk
+    from qrec_verify import hamiltonians as Hm, mps as MPS, score as SC
+    for model, n, J2 in (("Heisenberg", 38, 0.0), ("Heisenberg", 40, 0.0), ("J1J2", 40, 0.5)):
+        inst = {"instance_id": f"{model}/square_{n}_P", "model": model, "lattice": "square", "n_sites": n,
+                "boundary": "P", "params": {"J2": J2} if model == "J1J2" else {}, "rows": []}
+        r = SC.neel_check(inst)
+        assert r["pass"] and r["expected_total"] == 2 * n * (J2 - 1.0), r
+        sysm = Hm.build(inst)
+        assert sysm.n_sites == n and len(sysm.meta["bonds"][0]) == 2 * n
+        _, _, pairs = MPS.hamiltonian_terms(inst)
+        assert len(pairs) == (4 * n if J2 else 2 * n), (model, n, len(pairs))
+        print(f"  {model} {n} tilted: Neel pair {r['energy_total']:.1f} = 2N(J2 - 1); MPO {len(pairs)} pairs")
+    for T1, T2, J2 in (((3, 1), (-1, 3), 0.0), ((4, 2), (-2, 4), 0.5)):
+        cl, ref, ref2 = _tilted_reference(T1, T2)
+        n = len(cl["coords"])
+        nn, nnn = Hm.tilted_bonds(cl, J2 != 0)
+        _, H, _ = Hm.spin_model(n, nn, nnn, J2)
+        edges = [[*sorted(bd), 0] for bd in ref] + ([[*sorted(bd), 1] for bd in ref2] if J2 else [])
+        hi = nk.hilbert.Spin(s=0.5, N=n, total_sz=0)
+        Hr = nk.operator.Heisenberg(hi, nk.graph.Graph(edges=edges, n_nodes=n), J=[1.0, J2] if J2 else [1.0],
+                                    sign_rule=[False, False] if J2 else [False])
+        e, er = ground_energy(H), ground_energy(Hr)
+        assert abs(e - er) < 1e-10 * abs(er), (T1, e, er)
+        print(f"  Heisenberg tilted {T1}, {T2} ({n} sites, J2 = {J2}): ED {e:.12f} = reference {er:.12f}")
+
+
 NETKET_TESTS = [nk_chem_large, nk_impurity, nk_impurity_small_tenpy, nk_impurity_soc_mc_vs_fullsum,
                 nk_chem,
                 nk_tj_operator, nk_tj_exact_rows, nk_tj_known_state, nk_tj_mc_vs_fullsum,
@@ -1301,7 +1557,8 @@ NETKET_TESTS = [nk_chem_large, nk_impurity, nk_impurity_small_tenpy, nk_impurity
                 nk_frustrated_netket_order, nk_frustrated_ed, nk_frustrated_known_state, nk_frustrated_mc_vs_fullsum,
                 nk_triangular_netket_order, nk_triangular_ed, nk_triangular_stripe, nk_triangular_mc_vs_fullsum,
                 nk_grid_order, nk_j1j2_ed, nk_free_fermions_tprime_pa, nk_einf_trace,
-                nk_zero_variance, nk_mc_vs_fullsum_spin, nk_mc_vs_fullsum_fermion, nk_conserving_operator_matches, nk_hubbard_ed]
+                nk_zero_variance, nk_mc_vs_fullsum_spin, nk_mc_vs_fullsum_fermion, nk_conserving_operator_matches, nk_hubbard_ed,
+                nk_v1145_tilted_hubbard_small, nk_v1145_tilted_hubbard_288, nk_v1145_tilted_spin]
 
 
 BIG_EXACT = ["Heisenberg/pyrochlore-2x2x2_32_P"]     # exact rows checked with tests/ed_sz.py (--big)

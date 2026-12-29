@@ -1,0 +1,75 @@
+{
+  "model": "Hubbard",
+  "lattice": "square",
+  "n_sites": 288,
+  "boundary": "P",
+  "params": {
+    "Nf": 120,
+    "U": 2
+  },
+  "instance_id": "Hubbard/square_288_P_120_2",
+  "rows": [
+    {
+      "energy": -373.14144,
+      "sigma": 0.00864,
+      "energy_variance": null,
+      "dof": 240,
+      "einf": 100,
+      "v_score": null,
+      "method": "VMC",
+      "ansatz": "HFPS",
+      "method_detail": "GCNN; lowest energy over the initialisations tried",
+      "method_as_published": "HFPS + GCNN (lowest-energy state, Table VIII)",
+      "family": "backflow / Pfaffian",
+      "bound_type": "variational",
+      "bound_type_reason": "variational ansatz at a stated size; energy is an upper bound (assigned during source reading)",
+      "reference": "C. Roth, A. Chen, A. Sengupta & A. Georges, Superconductivity in the two-dimensional Hubbard model revealed by neural quantum states, arXiv:2511.07566",
+      "peer_reviewed": false,
+      "source": "sweep-allresults-2026-10-22",
+      "provenance": "primary",
+      "verified": {
+        "checked_on": "2026-10-22",
+        "method": "source text of arXiv:2511.07566 read locally (arXiv HTML or pypdf layout text); value copied from the harvested cell and the text, no LLM transcription of numbers; single reading",
+        "reported_as": "-1.29563(3)",
+        "note": "Table VIII (App. D, lowest-energy wavefunction on the 288-site cluster at various U; t'=0, delta=1/6); row U=2; sources/2511.07566.txt line 1237; version read: arXiv v1 (sources/2511.07566.txt); no journal version (Crossref, arXiv abs page) | Eq. (1): H = U sum n_up n_dn - sum t_xx' c+c, t_xx' = t' on next-nearest bonds, periodic; Table V: 16x16, U = 8, doping 1/8, energy per site. The d-wave field Delta_0 enters only the mean-field Hamiltonian of the initial orbitals (Eq. 5, App. D).",
+        "secondary_of": null
+      },
+      "artifacts": {
+        "libraries": [
+          {
+            "name": "Quantax",
+            "version": null,
+            "url": "https://github.com/ChenAo-Phys/quantax"
+          }
+        ],
+        "libraries_read_from": {
+          "quote": "The NQS simulations are performed using Quantax [10], in which the scalable ANNs are implemented by JAX [6] and Equinox [26], and the LRU is implemented by lrux [9].",
+          "location": "arXiv:2511.07566 (sources/2511.07566.html), Acknowledgements",
+          "checked_on": "2026-10-23",
+          "pass": "passes/code/libraries-2026-10-23.json"
+        }
+      }
+    }
+  ],
+  "coverage": [
+    {
+      "checked_on": "2026-11-26",
+      "method": "table harvest of cached arXiv sources (match_tables.mjs --all), every matched paper read for this instance",
+      "screened": [
+        "arXiv:2611.26604",
+        "arXiv:2611.16430",
+        "arXiv:2506.08329",
+        "arXiv:2602.02665"
+      ],
+      "found": 0,
+      "note": "Only papers whose tables matched the instance by size were read; not a citation screen."
+    },
+    {
+      "checked_on": "2026-11-26",
+      "method": "citation screen of the seed papers of the Hubbard-square instances, restricted to citing works dated 2024 or later whose text names the model at least 3 times: citing works from OpenAlex and Semantic Scholar (scripts/cited_by.mjs)",
+      "screened_count": 26,
+      "found": 0,
+      "note": "53 citing works, 53 on arXiv, 53 fetched; 26 read in full, 27 excluded by a text filter (no energy to four decimals, or no QMBL model named)."
+    }
+  ]
+}
